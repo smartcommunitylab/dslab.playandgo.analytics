@@ -166,7 +166,7 @@ def extract_track_data_h3(track, ls_tracks_info, ls_nearest_edges):
 
 
 def import_nearest_edges_by_trace(territory_id, start_time, track_modes, end_time=None, save_csv=False):
-    logger.info(f"import_nearest_edges_by_trace")
+    logger.info(f"import_nearest_edges_by_trace for territory: {territory_id}")
     playandgo_engine = PlayAndGoEngine()
     valhalla_engine = ValhallaEngine()
     file_storage = FileStorage()
@@ -255,7 +255,7 @@ def import_nearest_edges_by_trace(territory_id, start_time, track_modes, end_tim
 
 
 def import_campaign_tracks_data(territory_id, start_time, end_time=None, save_csv=False):
-    logger.info(f"import_campaign_tracks_data")
+    logger.info(f"import_campaign_tracks_data for territory: {territory_id}")
     # Inizializza gli engine
     playandgo_engine = PlayAndGoEngine()
     file_storage = FileStorage()
@@ -287,6 +287,7 @@ def import_campaign_tracks_data(territory_id, start_time, end_time=None, save_cs
 
 
 def import_campaign_groups_data(territory_id:str, save_csv=False):
+    logger.info(f"import_campaign_groups_data for territory: {territory_id}")
     # Inizializza gli engine
     playandgo_engine = PlayAndGoEngine()
     file_storage = FileStorage()
@@ -297,7 +298,7 @@ def import_campaign_groups_data(territory_id:str, save_csv=False):
     for c_group in playandgo_engine.get_campaign_groups(territory_id):
         try:
             ls_groups.append(c_group.__dict__)
-            logger.info(f"Processed campaign group: {c_group.player_id}, {c_group.campaign_id}")
+            logger.debug(f"Processed campaign group: {c_group.player_id}, {c_group.campaign_id}")
         except Exception as e:
             logger.warning(f"Error processing campaign group: {c_group.player_id}, {c_group.campaign_id}, Error: {e}")
             continue
@@ -365,6 +366,7 @@ def get_df_info_list(territory_id:str, year:str):
 
 def merge_campaign_tracks_groups(territory_id:str, year:str, campaign_id:str, 
                                  set_group_id:bool=False, set_campaign_info:bool=False, save_csv=False):
+    logger.info(f"merge_campaign_tracks_groups for territory: {territory_id}")
     file_storage = FileStorage()
     try:
         df = file_storage.merge_df_campaign_tracks_groups_by_campaign(territory_id, year, campaign_id, set_group_id, set_campaign_info)

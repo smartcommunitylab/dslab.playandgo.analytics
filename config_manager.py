@@ -11,6 +11,10 @@ if STORAGE_PATH.endswith("/") or STORAGE_PATH.endswith("\\"):
 CONFIG_FILE = STORAGE_PATH + "/territories_time_ranges.json"
 
 
+def get_storage_path() -> str:
+    return STORAGE_PATH
+
+
 def load_time_ranges() -> List[Dict[str, str]]:
     """
     Carica i range temporali per i territori dal file JSON.

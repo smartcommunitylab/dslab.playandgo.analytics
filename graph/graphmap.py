@@ -89,14 +89,13 @@ class GraphMap:
         start = datetime.now()
         bbox = self.get_bbox(territory_id)
         if bbox is None:
-            return
+            raise ValueError(f"Missing bbox for territory '{territory_id}', Mode: {mode_type}")
         graph_file = self.get_graph_full_path(territory_id, network_type)
         if graph_file is not None and self.is_graph_file_valid(graph_file):
             self.G = ox.io.load_graphml(graph_file)
             source = f"file {graph_file}"
         else:
-            self.G = self.download_graph(bbox, network_type, graph_file)
-            source = "BBOX download"
+            raise ValueError(f"Missing or invalid graph file for territory '{territory_id}', Mode: {mode_type}")
         stop = datetime.now()
         logger.info(f"Graph loaded from {source} - Territory ID: {territory_id}, Mode: {mode_type}, Time:{(stop - start).total_seconds()} seconds")
 

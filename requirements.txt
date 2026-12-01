@@ -8,3 +8,4 @@ osmnx==2.0.4
 h3==4.3.0
 scikit-learn==1.7.0
 duckdb==1.4.1
+osmium==4.3.2

@@ -9,8 +9,8 @@ if __name__ == "__main__":
     territory_id = "TN"
     track_mode = "car"
     graph_map = GraphMap()
-    graph_map.load_graph_from_bbox(territory_id, track_mode)
-    print(graph_map.G)
+    graph_map.load_graph_from_mode(territory_id, track_mode)
+    print(len(graph_map.node_ids))
 
     DEFAULT_START_TIME = "2026-05-05T00:00:00+00:00"
     DEFAULT_END_TIME = "2026-05-31T23:59:59+00:00"

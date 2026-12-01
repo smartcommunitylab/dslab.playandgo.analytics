@@ -1,5 +1,3 @@
-import os
-import time
 import logging
 import argparse
 
@@ -11,26 +9,6 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s - %(na
 # modalità per cui non viene usato il grafo OSM (vedi import_nearest_edges_by_trace)
 SKIPPED_TRACK_MODES = ["train"]
 
-# pausa minima (in secondi) tra due download del grafo, per i limiti delle API OSM
-DOWNLOAD_PAUSE_SECONDS = int(os.getenv("GRAPH_DOWNLOAD_PAUSE_SECONDS", 60 * 60))
-
-# istante (time.monotonic) dell'ultimo download, None se non ce ne sono stati
-_last_download_time = None
-
-
-def wait_before_download():
-    """
-    Attende finché non sono passati DOWNLOAD_PAUSE_SECONDS dall'ultimo download,
-    poi registra l'istante del download che sta per partire.
-    """
-    global _last_download_time
-    if _last_download_time is not None:
-        remaining = DOWNLOAD_PAUSE_SECONDS - (time.monotonic() - _last_download_time)
-        if remaining > 0:
-            logging.info(f"Pausa di {int(remaining)} secondi prima del prossimo download")
-            time.sleep(remaining)
-    _last_download_time = time.monotonic()
-
 
 def get_track_modes(territory):
     if territory.get('territoryData') is not None and 'means' in territory['territoryData']:
@@ -40,7 +18,8 @@ def get_track_modes(territory):
 
 def update_graphs_for_territory(territory, graph_map: GraphMap):
     """
-    Aggiorna i file .graphml del territorio per ogni modalità di trasporto.
+    Aggiorna gli indici dei nodi (.npz) del territorio per ogni modalità di trasporto,
+    ricostruendoli dal file .osm.pbf se mancanti o più vecchi del PBF.
     """
     territory_id = str(territory['_id'])
     track_modes = get_track_modes(territory)
@@ -51,17 +30,7 @@ def update_graphs_for_territory(territory, graph_map: GraphMap):
             logging.info(f"Skipping mode '{track_mode}' per il territorio '{territory_id}'")
             continue
         try:
-            # se il file è ancora valido non serve scaricare, quindi niente pausa
-            network_type = graph_map.get_osmnx_network_type(track_mode)
-            graph_file = graph_map.get_graph_full_path(territory_id, network_type)
-            if graph_file is None or graph_map.get_bbox(territory_id) is None:
-                logging.warning(f"Bbox o file mancante - territorio '{territory_id}', modalità '{track_mode}'")
-                continue
-            if graph_map.is_graph_file_valid(graph_file):
-                logging.info(f"Grafo aggiornato {graph_file} - territorio '{territory_id}', modalità '{track_mode}'")
-                continue
-            wait_before_download()
-            graph_map.update_graph_from_bbox(territory_id, track_mode)
+            graph_map.load_graph_from_mode(territory_id, track_mode)
         except Exception as e:
             logging.error(f"Errore aggiornamento grafo - territorio '{territory_id}', modalità '{track_mode}': {e}")
 

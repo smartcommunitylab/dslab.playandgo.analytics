@@ -194,13 +194,13 @@ def import_nearest_edges_by_trace(territory_id, start_time, track_modes, end_tim
         graph_map = GraphMap()
         if track_mode != "train":
             try:
-                graph_map.load_graph_from_bbox(territory_id, track_mode)
+                graph_map.load_graph_from_mode(territory_id, track_mode)
             except ValueError as e:
                 logger.info(f"Error loading graph for territory {territory_id} with mode {track_mode}: {e}")
 
         count = 0
         for track in playandgo_engine.get_tracks(territory_id, start_time, end_time, track_mode):
-            if (track_mode != "train") and (graph_map.G is not None):
+            if (track_mode != "train") and graph_map.is_loaded():
                 try:
                     extract_track_data_osm(territory_id, track, ls_tracks, ls_tracks_info, df_way_shapes, ls_nearest_edges, valhalla_engine, graph_map)
                     logger.info(f"Track {track_mode} {count} processed.")

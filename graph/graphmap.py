@@ -1,10 +1,14 @@
 import osmnx as ox
+import osmium
+import numpy as np
 
 import json
 import os
+import re
 import logging
 
 from datetime import datetime, timedelta
+from sklearn.neighbors import BallTree
 
 from config_manager import get_storage_path
 
@@ -13,6 +17,78 @@ logger = logging.getLogger(__name__)
 # max age (in days) of a cached graph file before it is downloaded again
 GRAPH_FILE_MAX_AGE_DAYS = 90
 
+# mean Earth radius (meters), same value used by OSMnx
+EARTH_RADIUS_M = 6_371_009
+
+# Way filters equivalent to the OSMnx 2.0.4 network types (Overpass semantics):
+# the way must have a "highway" tag and, for every (key, regex) pair, the tag
+# must be missing or its value must NOT match the regex (unanchored search).
+_COMMON_EXCLUDE = [("area", "yes"), ("access", "private")]
+_NETWORK_FILTERS = {
+    "drive": _COMMON_EXCLUDE + [
+        ("highway", "abandoned|bridleway|bus_guideway|construction|corridor|cycleway|elevator|escalator|footway|no|path|pedestrian|planned|platform|proposed|raceway|razed|service|steps|track"),
+        ("motor_vehicle", "no"), ("motorcar", "no"),
+        ("service", "alley|driveway|emergency_access|parking|parking_aisle|private"),
+    ],
+    "drive_service": _COMMON_EXCLUDE + [
+        ("highway", "abandoned|bridleway|bus_guideway|construction|corridor|cycleway|elevator|escalator|footway|no|path|pedestrian|planned|platform|proposed|raceway|razed|steps|track"),
+        ("motor_vehicle", "no"), ("motorcar", "no"),
+        ("service", "emergency_access|parking|parking_aisle|private"),
+    ],
+    "walk": _COMMON_EXCLUDE + [
+        ("highway", "abandoned|bus_guideway|construction|cycleway|motor|no|planned|platform|proposed|raceway|razed"),
+        ("foot", "no"), ("service", "private"),
+        ("sidewalk", "separate"), ("sidewalk:both", "separate"),
+        ("sidewalk:left", "separate"), ("sidewalk:right", "separate"),
+    ],
+    "bike": _COMMON_EXCLUDE + [
+        ("highway", "abandoned|bus_guideway|construction|corridor|elevator|escalator|footway|motor|no|planned|platform|proposed|raceway|razed|steps"),
+        ("bicycle", "no"), ("service", "private"),
+    ],
+}
+NETWORK_FILTERS = {nt: [(k, re.compile(rx)) for k, rx in rules] for nt, rules in _NETWORK_FILTERS.items()}
+
+
+class _NetworkNodesHandler(osmium.SimpleHandler):
+    """
+    Collects, for the ways matching a network filter, the coordinates of their
+    nodes and the set of distinct neighbors of each node (graph topology).
+    """
+    def __init__(self, rules):
+        super().__init__()
+        self.rules = rules
+        self.coords = {}      # node_id -> (lat, lon)
+        self.neighbors = {}   # node_id -> set of adjacent node ids
+        self.self_loops = set()
+
+    def _accept(self, tags) -> bool:
+        if "highway" not in tags:
+            return False
+        for key, rx in self.rules:
+            value = tags.get(key)
+            if value is not None and rx.search(value):
+                return False
+        return True
+
+    def way(self, w):
+        if not self._accept(w.tags):
+            return
+        prev = None
+        for n in w.nodes:
+            if not n.location.valid():
+                prev = None
+                continue
+            ref = n.ref
+            self.coords[ref] = (n.location.lat, n.location.lon)
+            self.neighbors.setdefault(ref, set())
+            if prev is not None:
+                if prev == ref:
+                    self.self_loops.add(ref)
+                else:
+                    self.neighbors[prev].add(ref)
+                    self.neighbors[ref].add(prev)
+            prev = ref
+
 class GraphMap:
     def __init__(self):
         self.net_walking = 'walking'
@@ -20,7 +96,9 @@ class GraphMap:
         self.net_driving = 'driving'     
         self.net_service = 'driving+service' 
         self.net_all = 'all'
-        self.G = None
+        # nearest-node index: OSM node ids + BallTree on (lat, lon) in radians
+        self.node_ids = None
+        self.node_tree = None
     
 
     def get_osm_file(self, territory_id: str):
@@ -82,22 +160,100 @@ class GraphMap:
                 raise ValueError(f"Unknown mode type: {mode_type}")
 
 
-    def load_graph_from_bbox(self, territory_id: str, mode_type: str):
+    def load_graph_from_mode(self, territory_id: str, mode_type: str):
+        """
+        Load the nearest-node index for the territory and mode.
+        Sources, in order of preference:
+        1. cached index file (<base>_<network>_nodes.npz), if not older than the PBF file
+        2. OSM PBF file (<base>.osm.pbf): the index is built and saved to file
+        3. cached .graphml file (legacy)
+        """
         network_type = self.get_osmnx_network_type(mode_type)
-        #ox.settings.bidirectional_network_types += network_type
-        logger.info(f"Start loading Graph BBOX - Territory ID: {territory_id}, Mode: {mode_type}")
+        logger.info(f"Start loading graph nodes - Territory ID: {territory_id}, Mode: {mode_type}")
         start = datetime.now()
-        bbox = self.get_bbox(territory_id)
-        if bbox is None:
-            raise ValueError(f"Missing bbox for territory '{territory_id}', Mode: {mode_type}")
+        pbf_file = self.get_pbf_full_path(territory_id)
+        index_file = self.get_index_full_path(territory_id, network_type)
         graph_file = self.get_graph_full_path(territory_id, network_type)
-        if graph_file is not None and self.is_graph_file_valid(graph_file):
-            self.G = ox.io.load_graphml(graph_file)
-            source = f"file {graph_file}"
+        if index_file is not None and self.is_index_file_valid(index_file, pbf_file):
+            node_ids, lats, lons = self.load_node_index(index_file)
+            source = f"index file {index_file}"
+        elif pbf_file is not None and os.path.exists(pbf_file):
+            bbox = self.get_bbox(territory_id)
+            node_ids, lats, lons = self.build_node_index_from_pbf(pbf_file, network_type, bbox)
+            self.save_node_index(index_file, node_ids, lats, lons)
+            source = f"PBF file {pbf_file}"
+        elif graph_file is not None and self.is_graph_file_valid(graph_file):
+            G = ox.io.load_graphml(graph_file)
+            node_ids = np.fromiter(G.nodes, dtype=np.int64, count=len(G))
+            lats = np.array([G.nodes[n]["y"] for n in G.nodes], dtype=np.float64)
+            lons = np.array([G.nodes[n]["x"] for n in G.nodes], dtype=np.float64)
+            source = f"graph file {graph_file}"
         else:
-            raise ValueError(f"Missing or invalid graph file for territory '{territory_id}', Mode: {mode_type}")
+            raise ValueError(f"Missing PBF or graph file for territory '{territory_id}', Mode: {mode_type}")
+        if len(node_ids) == 0:
+            raise ValueError(f"No graph nodes found for territory '{territory_id}', Mode: {mode_type}")
+        self.set_node_index(node_ids, lats, lons)
         stop = datetime.now()
-        logger.info(f"Graph loaded from {source} - Territory ID: {territory_id}, Mode: {mode_type}, Time:{(stop - start).total_seconds()} seconds")
+        logger.info(f"Graph nodes loaded from {source} - Territory ID: {territory_id}, Mode: {mode_type}, "
+                    f"Nodes: {len(node_ids)}, Time:{(stop - start).total_seconds()} seconds")
+
+
+    def is_loaded(self) -> bool:
+        return self.node_tree is not None
+
+
+    def set_node_index(self, node_ids, lats, lons):
+        self.node_ids = np.asarray(node_ids, dtype=np.int64)
+        latlon = np.radians(np.column_stack([lats, lons]))
+        self.node_tree = BallTree(latlon, metric="haversine")
+
+
+    def build_node_index_from_pbf(self, pbf_file: str, network_type: str, bbox=None):
+        """
+        Read the PBF file and return (node_ids, lats, lons) of the nodes of the
+        simplified network graph, as OSMnx would build it: intersections, dead ends
+        and self-loop nodes of the ways matching the network type. If bbox
+        [min_lon, min_lat, max_lon, max_lat] is given, only nodes inside it are kept.
+        """
+        rules = NETWORK_FILTERS.get(network_type)
+        if rules is None:
+            raise ValueError(f"Unsupported network type: {network_type}")
+        handler = _NetworkNodesHandler(rules)
+        handler.apply_file(pbf_file, locations=True)
+        keep = [n for n, nbrs in handler.neighbors.items() if len(nbrs) != 2 or n in handler.self_loops]
+        node_ids = np.array(keep, dtype=np.int64)
+        coords = np.array([handler.coords[n] for n in keep], dtype=np.float64).reshape(-1, 2)
+        lats, lons = coords[:, 0], coords[:, 1]
+        if bbox is not None:
+            min_lon, min_lat, max_lon, max_lat = bbox
+            mask = (lats >= min_lat) & (lats <= max_lat) & (lons >= min_lon) & (lons <= max_lon)
+            node_ids, lats, lons = node_ids[mask], lats[mask], lons[mask]
+        return node_ids, lats, lons
+
+
+    def save_node_index(self, index_file: str, node_ids, lats, lons):
+        if index_file is None:
+            return
+        os.makedirs(os.path.dirname(index_file) or ".", exist_ok=True)
+        with open(index_file, "wb") as f:
+            np.savez(f, node_ids=node_ids, lats=lats, lons=lons)
+        logger.info(f"Graph nodes index saved to file {index_file}")
+
+
+    def load_node_index(self, index_file: str):
+        with np.load(index_file) as data:
+            return data["node_ids"], data["lats"], data["lons"]
+
+
+    def is_index_file_valid(self, index_file: str, pbf_file: str = None) -> bool:
+        """
+        True if the index file exists and is not older than the PBF file (if any).
+        """
+        if not os.path.exists(index_file):
+            return False
+        if pbf_file is not None and os.path.exists(pbf_file):
+            return os.path.getmtime(index_file) >= os.path.getmtime(pbf_file)
+        return True
 
 
     def update_graph_from_bbox(self, territory_id: str, mode_type: str) -> bool:
@@ -150,15 +306,43 @@ class GraphMap:
         Path of the cached graph for a territory and network type,
         derived from the OSM file name (e.g. data/osm/trento_walk.graphml).
         """
+        base = self.get_osm_base(territory_id)
+        if base is None:
+            return None
+        return f"{base}_{network_type}.graphml"
+
+
+    def get_osm_base(self, territory_id: str):
+        """
+        OSM file name of the territory without extension (e.g. /osm/trento), or None.
+        """
         osm_file = self.get_osm_file(territory_id)
         if osm_file is None:
             return None
-        base = osm_file
         for ext in (".osm.pbf", ".pbf", ".osm", ".graphml"):
-            if base.endswith(ext):
-                base = base[:-len(ext)]
-                break
-        return f"{base}_{network_type}.graphml"
+            if osm_file.endswith(ext):
+                return osm_file[:-len(ext)]
+        return osm_file
+
+
+    def get_pbf_full_path(self, territory_id: str):
+        """
+        Full path of the territory OSM PBF file (e.g. data/osm/trento.osm.pbf), or None.
+        """
+        base = self.get_osm_base(territory_id)
+        if base is None:
+            return None
+        return get_storage_path() + base + ".osm.pbf"
+
+
+    def get_index_full_path(self, territory_id: str, network_type: str):
+        """
+        Full path of the cached nearest-node index (e.g. data/osm/trento_walk_nodes.npz), or None.
+        """
+        base = self.get_osm_base(territory_id)
+        if base is None:
+            return None
+        return get_storage_path() + f"{base}_{network_type}_nodes.npz"
 
 
     def is_graph_file_valid(self, graph_file: str) -> bool:
@@ -171,19 +355,27 @@ class GraphMap:
         return datetime.now() - modified < timedelta(days=GRAPH_FILE_MAX_AGE_DAYS)
 
 
-    def find_nearest_nodes(self, lon_array, lat_array, track_id):
+    def find_nearest_nodes(self, lon_array, lat_array, track_id, return_dist=False):
         """
-        Find the nearest edges in the graph for the given points.
+        Find the nearest graph nodes (OSM node ids) for the given points.
+        If return_dist is True, also return the distances in meters.
         """
+        if not self.is_loaded():
+            raise ValueError("Graph nodes not loaded")
         start = datetime.now()
-        nearest_nodes = ox.distance.nearest_nodes(self.G, lon_array, lat_array, return_dist=False)
+        query = np.radians(np.column_stack([np.asarray(lat_array, dtype=np.float64),
+                                            np.asarray(lon_array, dtype=np.float64)]))
+        dist, idx = self.node_tree.query(query, k=1)
+        nearest_nodes = self.node_ids[idx[:, 0]]
         stop = datetime.now()
         logger.info(f"Track ID: {track_id}, Nodes: {len(nearest_nodes)}, Time:{(stop - start).total_seconds()} seconds")
+        if return_dist:
+            return nearest_nodes, dist[:, 0] * EARTH_RADIUS_M
         return nearest_nodes
-    
+
 
     def find_nearest_node(self, lon, lat):
-        return ox.distance.nearest_nodes(self.G, lon, lat, return_dist=False)
+        return self.find_nearest_nodes([lon], [lat], None)[0]
 
 
     def is_point_in_bbox(self, lon: float, lat: float, bbox: list[float]) -> bool:

@@ -24,6 +24,7 @@ The resulting data are stored in Parquet files, divided by territory and years
 #### Reference
 - OSMnx 2.1.0 [url](https://osmnx.readthedocs.io/en/stable/)
 - How to get a custom OSM file [url](https://pyrosm.readthedocs.io/en/latest/basics.html#what-to-do-if-you-cannot-find-the-data-for-your-area-of-interest)
+- BBBike extraction [url](https://extract.bbbike.org/)
 
 ## Define simple data analysis API
 

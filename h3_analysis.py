@@ -102,3 +102,15 @@ def get_duck_user_departure(campaign_id:str, time_slot:str, group_id:str, h3_cel
             unique_users=('player_id', 'nunique'))
     return df_departure_counts
 
+
+def get_duck_track(track_id:str, duck_engine: DuckEngine) -> pd.DataFrame:
+    query = f"""
+        SELECT h3, ordinal, timestamp
+        FROM nearest_edges
+        WHERE track_id='{track_id}'""" 
+    query = query + f" ORDER BY ordinal"
+    
+    results = duck_engine.execute_query(query)
+    # Crea un DataFrame dai risultati
+    df_h3 = pd.DataFrame(results, columns=["h3", "ordinal", "timestamp"])
+    return df_h3

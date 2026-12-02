@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <title>Traccia H3</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+    <style>
+        #map { height: 80vh; width: 100%; margin-top: 10px; }
+        .controls { margin-bottom: 10px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+        .controls input, .controls select { margin-right: 8px; }
+        .btn-load {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: linear-gradient(180deg,#ff7f50,#ff5a36);
+            color: #fff;
+            border: none;
+            padding: 10px 14px;
+            font-size: 1rem;
+            font-weight: 600;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+            transition: transform .08s, box-shadow .08s, opacity .12s;
+        }
+        .btn-load:active { transform: translateY(1px); }
+        .btn-load[disabled] { opacity: 0.6; cursor: not-allowed; box-shadow: none; }
+        .btn-icon { width: 18px; height: 18px; display:inline-block; vertical-align:middle; }
+        #info { margin-left: 8px; color: #555; }
+    </style>
+
+    <!-- chroma.js per la scala dei colori -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chroma-js/2.4.2/chroma.min.js"></script>
+</head>
+<body>
+    <h2>Traccia su celle H3</h2>
+    <div class="controls">
+        <label>Territorio: <input type="text" id="territory_id" value="L"></label>
+        <label>Campagna: <input type="text" id="campaign_id" value="L.personal"></label>
+        <label>Traccia: <input type="text" id="track_id" value="" style="width:260px;"></label>
+        <button id="btn-load" class="btn-load" onclick="loadGeoJson()" title="Carica traccia H3">
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="12" cy="12" r="3" stroke="#fff" stroke-width="1.6" fill="rgba(255,255,255,0.06)"/>
+            </svg>
+            Load
+        </button>
+        <span id="info"></span>
+    </div>
+
+    <!-- Loader -->
+    <div id="loader" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:999;">
+        <span style="background:#fff;padding:20px 40px;border-radius:8px;box-shadow:0 0 10px #aaa;font-size:1.2em;">
+            Caricamento...
+        </span>
+    </div>
+    <div id="map"></div>
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script>
+        // Centra la mappa su Lecco
+        var map = L.map('map').setView([45.8566, 9.3977], 10);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '© OpenStreetMap'
+        }).addTo(map);
+
+        var geoJsonLayer = null;
+        var btnLoad = document.getElementById('btn-load');
+
+        function setLoadingState(isLoading) {
+            document.getElementById('loader').style.display = isLoading ? 'block' : 'none';
+            btnLoad.disabled = isLoading;
+        }
+
+        // Formatta il timestamp: accetta epoch (s o ms) oppure stringa ISO
+        function formatTimestamp(ts) {
+            if (ts === null || ts === undefined || ts === "") return "-";
+            var d;
+            if (typeof ts === "number") {
+                d = new Date(ts < 1e12 ? ts * 1000 : ts);
+            } else {
+                d = new Date(ts);
+            }
+            return isNaN(d.getTime()) ? String(ts) : d.toLocaleString('it-IT');
+        }
+
+        function loadGeoJson() {
+            var territory_id = document.getElementById('territory_id').value.trim();
+            var campaign_id = document.getElementById('campaign_id').value.trim();
+            var track_id = document.getElementById('track_id').value.trim();
+
+            if (!territory_id || !campaign_id || !track_id) {
+                alert("Inserire territorio, campagna e traccia.");
+                return;
+            }
+
+            var params = [
+                "territory_id=" + encodeURIComponent(territory_id),
+                "campaign_id=" + encodeURIComponent(campaign_id),
+                "track_id=" + encodeURIComponent(track_id)
+            ];
+            var url = "/api/geo/duck/track?" + params.join("&");
+
+            setLoadingState(true);
+            fetch(url)
+                .then(response => {
+                    if (!response.ok) throw new Error("Network response was not ok");
+                    return response.json();
+                })
+                .then(data => {
+                    var features = data.features || [];
+                    document.getElementById('info').textContent = "Esagoni: " + features.length;
+
+                    // scala colore sull'ordinale: inizio traccia -> fine traccia
+                    var ords = features.map(f => Number((f.properties || {}).ordinal) || 0);
+                    var minOrd = ords.length ? Math.min(...ords) : 0;
+                    var maxOrd = ords.length ? Math.max(...ords) : 1;
+                    var colorScale = chroma.scale('viridis').domain([minOrd, maxOrd === minOrd ? minOrd + 1 : maxOrd]);
+
+                    if (geoJsonLayer) {
+                        map.removeLayer(geoJsonLayer);
+                    }
+                    geoJsonLayer = L.geoJSON(data, {
+                        style: function(feature) {
+                            var ord = Number((feature.properties || {}).ordinal) || 0;
+                            return {
+                                color: '#000000',
+                                fillColor: colorScale(ord).hex(),
+                                weight: 1,
+                                fillOpacity: 0.6
+                            };
+                        },
+                        onEachFeature: function(feature, layer) {
+                            var p = feature.properties || {};
+                            var html = "<b>Ordinale:</b> " + (p.ordinal !== undefined ? p.ordinal : "-") +
+                                       "<br><b>Timestamp:</b> " + formatTimestamp(p.timestamp) +
+                                       "<br><b>H3:</b> " + (p.h3 || "-");
+                            layer.bindTooltip(html, { sticky: true });
+                        }
+                    }).addTo(map);
+                    if (geoJsonLayer.getBounds && geoJsonLayer.getBounds().isValid()) {
+                        map.fitBounds(geoJsonLayer.getBounds());
+                    }
+                })
+                .catch(error => {
+                    alert("Errore nel caricamento dei dati GeoJSON.");
+                    console.error(error);
+                })
+                .finally(() => {
+                    setLoadingState(false);
+                });
+        }
+
+        // Invio sul campo traccia avvia il caricamento
+        document.getElementById('track_id').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') loadGeoJson();
+        });
+    </script>
+</body>
+</html>

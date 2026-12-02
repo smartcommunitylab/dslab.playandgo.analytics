@@ -7,7 +7,7 @@ import geopandas as gpd
 import pandas as pd
 
 from duck.duck_engine import DuckEngine
-from h3_analysis import get_duck_avg_duration, get_duck_trips, get_duck_user_departure
+from h3_analysis import get_duck_avg_duration, get_duck_trips, get_duck_user_departure, get_duck_track
 
 from flask import Flask, request, render_template
 
@@ -72,6 +72,16 @@ def get_duck_departure_geo(territory_id:str, campaign_id:str, time_slot:str, gro
     return h3_gdf.to_json()
 
 
+def get_duck_track_geo(territory_id:str, campaign_id:str, track_id:str) -> str:
+    duck_engine = DuckEngine(territory_id, campaign_id, True)
+    h3_df = get_duck_track(track_id, duck_engine)
+    duck_engine.close()
+    # Crea un GeoDataFrame con le geometrie H3
+    h3_geoms = h3_df["h3"].apply(lambda x: h3_to_geojson(x))
+    h3_gdf = gpd.GeoDataFrame(data=h3_df, geometry=h3_geoms, crs=4326)
+    return h3_gdf.to_json()
+
+
 app = Flask(__name__)
 server_port = os.getenv("SERVER_PORT", 8078)
 
@@ -118,6 +128,14 @@ def api_get_duck_departures_geo():
                                   h3_cell, target_resolution, is_departure, min_tracks)
     return json
 
+@app.route('/api/geo/duck/track', methods=['GET'])
+def api_get_duck_track():
+    territory_id = request.args.get('territory_id', type=str)
+    campaign_id = request.args.get('campaign_id', type=str)
+    track_id = request.args.get('track_id', type=str)
+    json = get_duck_track_geo(territory_id, campaign_id, track_id)
+    return json
+
 
 @app.route('/')
 def home():
@@ -134,6 +152,10 @@ def duck_trips_h3():
 @app.route('/duck/departure')
 def duck_departures_h3():
     return render_template('duck_departure.html')
+
+@app.route('/duck/track')
+def duck_track_h3():
+    return render_template('duck_track.html')
 
 if __name__ == "__main__":    
     app.run(host='0.0.0.0', port=server_port)

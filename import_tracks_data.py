@@ -269,7 +269,7 @@ def import_campaign_tracks_data(territory_id, start_time, end_time=None, save_cs
             c_track.start_time = get_utc_datetime(c_track.start_time)
             c_track.end_time = get_utc_datetime(c_track.end_time)
             ls_tracks.append(c_track.__dict__)
-            logger.info(f"Processed campaign track: {c_track.track_id}")
+            logger.debug(f"Processed campaign track: {c_track.track_id}")
         except Exception as e:
             logger.warning(f"Error processing campaign track: {c_track.track_id}, Error: {e}")
             continue

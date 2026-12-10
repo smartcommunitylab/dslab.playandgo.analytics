@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 COPY requirements.txt /app/requirements.txt
 WORKDIR /app
-RUN apt update && apt install -y build-essential
+RUN apt update && apt install -y build-essential libexpat1 && rm -rf /var/lib/apt/lists/*
 RUN pip install -r requirements.txt
 COPY data/ /app/data/
 COPY . /app/

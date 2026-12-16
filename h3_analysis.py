@@ -33,14 +33,16 @@ def get_duck_avg_duration(campaign_id:str, time_slot:str, group_id:str, h3_cell:
         # Raggruppa per cella h3 e conta gli utenti unici
         df_agg = df_filtered.groupby('h3_end_parent', as_index=False).agg(
             tracks=('multimodal_id', 'nunique'),
-            avg_duration=('duration', 'mean')
+            avg_duration=('duration', 'mean'),
+            unique_users=('player_id', 'nunique')
         )
     else:
         df_filtered = df_h3[df_h3['h3_end_parent'] == h3_cell]
         # Raggruppa per cella h3 e conta gli utenti unici
         df_agg = df_filtered.groupby('h3_start_parent', as_index=False).agg(
             tracks=('multimodal_id', 'nunique'),
-            avg_duration=('duration', 'mean')
+            avg_duration=('duration', 'mean'),
+            unique_users=('player_id', 'nunique')
         )
     return df_agg
 
@@ -48,7 +50,8 @@ def get_duck_avg_duration(campaign_id:str, time_slot:str, group_id:str, h3_cell:
 def get_duck_trips(campaign_id:str, mode:str, time_slot:str, group_id:str, target_resolution:int, 
                        duck_engine: DuckEngine) -> pd.DataFrame:
     query = f"""
-        SELECT nearest_edges.h3, count(distinct nearest_edges.track_id) as tracks
+        SELECT nearest_edges.h3, count(distinct nearest_edges.track_id) as tracks, 
+        track_info.player_id 
         FROM nearest_edges JOIN track_info
         ON nearest_edges.track_id=track_info.track_id
         WHERE track_info.campaign_id='{campaign_id}'""" 
@@ -58,16 +61,17 @@ def get_duck_trips(campaign_id:str, mode:str, time_slot:str, group_id:str, targe
         query = query + f" AND track_info.time_slot='{time_slot}'"
     if group_id is not None:
         query = query + f" AND track_info.group_id='{group_id}'"
-    query = query + f" GROUP BY nearest_edges.h3"
+    query = query + f" GROUP BY nearest_edges.h3, track_info.player_id"
     
     results = duck_engine.execute_query(query)
     # Crea un DataFrame dai risultati
-    df_h3 = pd.DataFrame(results, columns=['h3', 'tracks'])
+    df_h3 = pd.DataFrame(results, columns=['h3', 'tracks', 'player_id'])
     # Raggruppa i valori h3 alla risoluzione target usando il parent H3
     df_h3['h3_parent'] = df_h3['h3'].apply(lambda x: h3.cell_to_parent(x, target_resolution))
     # Calcola la somma delle tracce per ogni parent
     df_agg = df_h3.groupby('h3_parent', as_index=False).agg(
-        tracks=('tracks', 'sum')
+        tracks=('tracks', 'sum'),
+        unique_users=('player_id', 'nunique')
     )
     return df_agg
 

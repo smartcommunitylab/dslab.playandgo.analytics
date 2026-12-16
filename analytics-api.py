@@ -28,7 +28,7 @@ def get_duck_avg_duration_geo(territory_id:str, campaign_id:str, time_slot:str, 
     duck_engine.close()
     
     # Toglie le celle H3 che hanno meno di x tracce distinte
-    df_agg = df_agg[df_agg['tracks'] >= min_tracks]
+    df_agg = df_agg[df_agg['unique_users'] >= min_tracks]
     
     # Crea un GeoDataFrame con le geometrie H3
     if is_departure:
@@ -46,7 +46,7 @@ def get_duck_trips_geo(territory_id:str, campaign_id:str, mode:str, time_slot:st
     duck_engine.close()
     
     # Toglie le celle H3 che hanno meno di x tracce distinte
-    df_agg = df_agg[df_agg['tracks'] >= min_tracks]
+    df_agg = df_agg[df_agg['unique_users'] >= min_tracks]
     
     # Crea un GeoDataFrame con le geometrie H3
     h3_geoms = df_agg["h3_parent"].apply(lambda x: h3_to_geojson(x))

@@ -22,8 +22,9 @@ def h3_to_geojson(h3_cell):
 
 
 def get_duck_avg_duration_geo(territory_id:str, campaign_id:str, time_slot:str, group_id:str,
-                              h3_cell:str, target_resolution:int, is_departure:bool, min_tracks:int=5) -> str:
+                              h3_cell:str, is_departure:bool, min_tracks:int=5) -> str:
     duck_engine = DuckEngine(territory_id, campaign_id, True)
+    target_resolution = h3.get_resolution(h3_cell)
     df_agg = get_duck_avg_duration(campaign_id, time_slot, group_id, h3_cell, target_resolution, is_departure, duck_engine)
     duck_engine.close()
     
@@ -55,8 +56,9 @@ def get_duck_trips_geo(territory_id:str, campaign_id:str, mode:str, time_slot:st
 
 
 def get_duck_departure_geo(territory_id:str, campaign_id:str, time_slot:str, group_id:str, 
-                           h3_cell:str, target_resolution:int, is_departure:bool, min_tracks:int=5) -> str:
+                           h3_cell:str, is_departure:bool, min_tracks:int=5) -> str:
     duck_engine = DuckEngine(territory_id, campaign_id, True)
+    target_resolution = h3.get_resolution(h3_cell)
     df_agg = get_duck_user_departure(campaign_id, time_slot, group_id, h3_cell, target_resolution, is_departure, duck_engine)
     duck_engine.close()
     
@@ -93,11 +95,10 @@ def api_get_duck_duration_geo():
     time_slot = request.args.get('time_slot', type=str, default=None)
     group_id = request.args.get('group_id', type=str, default=None)
     h3_cell = request.args.get('h3_cell', type=str)
-    target_resolution = request.args.get('target_resolution', type=int, default=8)
     is_departure = request.args.get('is_departure', type=str).lower() == 'true'
     min_tracks = request.args.get('min_tracks', type=int, default=5)
     json = get_duck_avg_duration_geo(territory_id, campaign_id, time_slot, group_id, h3_cell, 
-                                     target_resolution, is_departure, min_tracks)
+                                     is_departure, min_tracks)
     return json
 
 
@@ -120,12 +121,11 @@ def api_get_duck_departures_geo():
     campaign_id = request.args.get('campaign_id', type=str)
     time_slot = request.args.get('time_slot', type=str, default=None)
     group_id = request.args.get('group_id', type=str, default=None)
-    target_resolution = request.args.get('target_resolution', type=int, default=8)
     h3_cell = request.args.get('h3_cell', type=str)
     is_departure = request.args.get('is_departure', type=str).lower() == 'true'
     min_tracks = request.args.get('min_tracks', type=int, default=5)
     json = get_duck_departure_geo(territory_id, campaign_id, time_slot, group_id, 
-                                  h3_cell, target_resolution, is_departure, min_tracks)
+                                  h3_cell, is_departure, min_tracks)
     return json
 
 @app.route('/api/geo/duck/track', methods=['GET'])
